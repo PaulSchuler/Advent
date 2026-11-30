@@ -1,0 +1,5 @@
+# IDE-Einstellungen
+.idea/
+
+# Lokale Werkzeug-Daten
+.vexp/

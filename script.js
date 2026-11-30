@@ -1,13 +1,23 @@
-import * as zip from 'https://deno.land/x/zipjs/index.js';
+import * as zip from './lib/zip.min.js';
 
-// --- Konstanten ---
+// --- Einstellungen ---
+const ZIP_URL = 'img/images.zip';
+const PASSWORD_PROMPT = 'Bitte gib Iva`s zweiten Namen ein:';
+const PASSWORD_STORAGE_KEY = 'advent-password';
+const LEGACY_PASSWORD_STORAGE_KEY = 'password'; // Schlüssel bis 2025, wird einmalig übernommen
 const MAX_PASSWORD_ATTEMPTS = 3;
 const FLYING_ANIMATION_INTERVAL = 15000; // 15 Sekunden
-const DOOR_COLORS = ["#0022ff", "#e8c014", "#a89898", "#b71111"];
-const DEBUG_DATE = false; // Auf 'false' setzen für Live-Betrieb
+const DOOR_COLORS = ["#2f6fd6", "#f2b52e", "#cdd6e0", "#d8342c"]; // Blau, Gold, Silber, Rot
+const DOOR_SIZE = 7; // Kugelgröße in % der Kalenderbreite
+const IMAGE_FILE_PATTERN = /\.(png|jpe?g|gif|webp)$/i;
+const LOAD_ERROR_MESSAGE = 'Die Bilder konnten nicht geladen werden. Bitte prüfe die Internetverbindung und lade die Seite neu.';
 
-// Definition der Türen (Tag 1-23)
-const rectangles = [
+// Zum Testen: lokal (localhost) die Seite mit ?tag=24 öffnen, dann gilt der 24.12.
+// Auf GitHub Pages wird der Parameter ignoriert.
+const DEBUG_DAY = readDebugDay();
+
+// Definition der Türen (Tag 1-23), Angaben in % der Kalenderbreite/-höhe
+const doors = [
     { x: 55, y: 49, day: 1 }, { x: 72, y: 78, day: 2 }, { x: 63, y: 19, day: 3 },
     { x: 33, y: 48, day: 4 }, { x: 0, y: 78, day: 5 }, { x: 38, y: 62, day: 6 },
     { x: 24, y: 68, day: 7 }, { x: 70, y: 45, day: 8 }, { x: 16, y: 80, day: 9 },
@@ -20,16 +30,9 @@ const rectangles = [
 // Definition für Tag 24 (Stern)
 const starData = { x: 42, y: -4, day: 24, size: 15 };
 
-// NEU: Definition für den Würfel
-// x: 85 (85% von links), y: 85 (85% von oben) -> unten rechts
-// Passe 'link' an dein gewünschtes Ziel an.
-const diceData = { x: 70, y: 82.5, size: 25, link: 'https://paulschuler.github.io/Wuerfel-Spiel/' };
-
 
 // --- Globale Variablen ---
-let bilder = [];
-let monthNow = new Date().getMonth() + 1; // Monate sind 0-basiert
-let dayNow = new Date().getDate();
+let bilder = []; // bilder[tag] = Bild-URL, Tag aus dem Dateinamen (1.jpeg -> 1)
 
 // --- DOM-Elemente ---
 const clausContainer = document.getElementById('claus-container');
@@ -37,150 +40,265 @@ const responsiveDiv = document.getElementById('responsiveDiv');
 const loadingImage = document.querySelector('.loading-image');
 const flyingObject = document.getElementById('flying-object');
 
-// --- Initialisierung (Passwortabfrage) ---
-(async function askForPassword() {
-    let accessGranted = await tryLoadImages();
-    if (accessGranted) {
-        initApp();
-    } else {
-        let attempts = 0;
-        while (!accessGranted && attempts < MAX_PASSWORD_ATTEMPTS) {
-            const userInputOrg = prompt('Bitte gib Iva`s zweiten Namen ein:');
-            if (userInputOrg === null) {
-                alert('Eingabe abgebrochen.');
-                break;
-            }
+// --- Start ---
+// Der Download startet sofort, also schon während die Passwortabfrage offen ist.
+const zipDownload = downloadZip();
+zipDownload.catch(() => {}); // Fehler wird in unlockCalendar() behandelt
 
-            const userInput = userInputOrg.trim();
-            if (userInput) {
-                localStorage.setItem('password', userInput);
-                accessGranted = await tryLoadImages();
-                if (accessGranted) {
-                    initApp();
-                } else {
-                    alert('Falsches Passwort. Bitte versuche es erneut.');
-                    localStorage.removeItem('password');
-                    attempts++;
-                }
+unlockCalendar().then((unlocked) => {
+    if (unlocked) initApp();
+});
+
+// --- Passwort & Bilder ---
+
+/**
+ * Entschlüsselt die Bilder mit dem gespeicherten Passwort. Fehlt es oder ist es falsch
+ * (z. B. neues Jahr mit neuem Passwort), wird nachgefragt. Ein richtiges Passwort wird
+ * gespeichert, damit die Abfrage nur einmal kommt.
+ * @returns {Promise<boolean>} true, wenn die Bilder entschlüsselt wurden
+ */
+async function unlockCalendar() {
+    let password = readStoredPassword();
+    let isStoredPassword = password !== null;
+    let attempts = 0;
+
+    while (true) {
+        if (!isStoredPassword) {
+            if (attempts >= MAX_PASSWORD_ATTEMPTS) {
+                alert('Maximale Anzahl von Versuchen erreicht.');
+                return false;
             }
+            const input = prompt(PASSWORD_PROMPT);
+            if (input === null) {
+                alert('Eingabe abgebrochen.');
+                return false;
+            }
+            password = input.trim();
         }
-        if (!accessGranted && attempts >= MAX_PASSWORD_ATTEMPTS) {
-            alert('Maximale Anzahl von Versuchen erreicht.');
+
+        let result = 'wrong-password'; // leere Eingabe zählt als Fehlversuch
+        if (password) {
+            let zipBlob;
+            try {
+                zipBlob = await zipDownload;
+            } catch (error) {
+                console.error('Fehler beim Laden der ZIP-Datei:', error);
+                alert(LOAD_ERROR_MESSAGE);
+                return false;
+            }
+            result = await decryptImages(zipBlob, password);
+        }
+
+        if (result === 'ok') {
+            storePassword(password);
+            return true;
+        }
+        if (result === 'error') {
+            alert(LOAD_ERROR_MESSAGE);
+            return false;
+        }
+
+        // Falsches Passwort
+        if (isStoredPassword) {
+            forgetStoredPassword();
+            isStoredPassword = false;
+        } else {
+            attempts++;
+            if (attempts < MAX_PASSWORD_ATTEMPTS) {
+                alert('Falsches Passwort. Bitte versuche es erneut.');
+            }
         }
     }
-})();
+}
 
-// --- Hauptfunktionen ---
+/**
+ * Lädt die ZIP-Datei. 'no-cache' fragt beim Server nach, ob es eine neuere Version gibt,
+ * lädt die Datei aber nur neu herunter, wenn sie sich geändert hat.
+ * @returns {Promise<Blob>}
+ */
+async function downloadZip() {
+    const response = await fetch(ZIP_URL, { cache: 'no-cache' });
+    if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+    }
+    return response.blob();
+}
+
+/**
+ * Entschlüsselt alle Bilder aus der ZIP-Datei. Der Tag ergibt sich aus der Zahl
+ * im Dateinamen (z. B. 7.jpeg -> 7. Dezember).
+ * @returns {Promise<'ok'|'wrong-password'|'error'>}
+ */
+async function decryptImages(zipBlob, password) {
+    const reader = new zip.ZipReader(new zip.BlobReader(zipBlob), { password });
+    const images = [];
+    try {
+        const entries = await reader.getEntries();
+        for (const entry of entries) {
+            const day = dayFromFilename(entry);
+            if (day === null) continue;
+            const imageBlob = await entry.getData(new zip.BlobWriter());
+            images[day] = URL.createObjectURL(imageBlob);
+        }
+        if (images.length === 0) {
+            console.error('Die ZIP-Datei enthält keine Bilder mit Tagesnummer (1.jpeg bis 24.jpeg).');
+            return 'error';
+        }
+        bilder = images;
+        return 'ok';
+    } catch (error) {
+        images.forEach((url) => URL.revokeObjectURL(url));
+        if (isPasswordError(error)) {
+            return 'wrong-password';
+        }
+        console.error('Fehler beim Entpacken der Bilder:', error);
+        return 'error';
+    } finally {
+        await reader.close();
+    }
+}
+
+/**
+ * Liest den Tag aus dem Dateinamen eines ZIP-Eintrags.
+ * @returns {number|null} Tag 1-24 oder null, wenn der Eintrag kein Tagesbild ist
+ */
+function dayFromFilename(entry) {
+    if (entry.directory) return null;
+    const name = entry.filename.split('/').pop();
+    // Versteckte Dateien (z. B. "._1.jpeg" aus macOS-ZIPs) überspringen
+    if (name.startsWith('.') || !IMAGE_FILE_PATTERN.test(name)) return null;
+    const match = name.match(/\d+/);
+    const day = match ? parseInt(match[0], 10) : NaN;
+    return day >= 1 && day <= 24 ? day : null;
+}
+
+function isPasswordError(error) {
+    return [zip.ERR_INVALID_PASSWORD, zip.ERR_ENCRYPTED, zip.ERR_INVALID_SIGNATURE].includes(error?.message);
+}
+
+function readStoredPassword() {
+    return localStorage.getItem(PASSWORD_STORAGE_KEY) || localStorage.getItem(LEGACY_PASSWORD_STORAGE_KEY) || null;
+}
+
+function storePassword(password) {
+    localStorage.setItem(PASSWORD_STORAGE_KEY, password);
+    localStorage.removeItem(LEGACY_PASSWORD_STORAGE_KEY);
+}
+
+function forgetStoredPassword() {
+    localStorage.removeItem(PASSWORD_STORAGE_KEY);
+    localStorage.removeItem(LEGACY_PASSWORD_STORAGE_KEY);
+}
+
+// --- Kalender ---
 
 /**
  * Initialisiert die Anwendung nach erfolgreicher Passwortprüfung.
  */
 function initApp() {
-    loadingImage.style.visibility = "hidden";
-
-    // DEBUG-Modus für das Datum
-    if (DEBUG_DATE) {
-        monthNow = 12;
-        dayNow = 25;
-        console.warn("DEBUG-MODUS: Datum ist auf 25.12. gesetzt.");
-    }
+    loadingImage.remove();
 
     createDoors();
     initAnimation();
 
-    window.addEventListener('resize', createDoors);
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') closeImageModal();
+    });
     document.body.style.cursor = 'url("img/cursor.png"), auto';
 }
 
 /**
- * Erstellt alle Türen (Kreise und Stern) und fügt sie dem DOM hinzu.
+ * Erstellt alle Türen (Kugeln und Stern). Die Positionen sind in Prozent
+ * angegeben, deshalb passen sie sich ohne JavaScript an die Fenstergröße an.
  */
 function createDoors() {
-    // Alte Türen entfernen
-    responsiveDiv.innerHTML = '';
-
-    const divWidth = responsiveDiv.clientWidth;
-    const divHeight = responsiveDiv.clientHeight;
-
-    // Stern für den 24. Dezember hinzufügen
-    createDoorElement(starData, divWidth, divHeight, true);
-
-    // Kreise (Tage 1-23) hinzufügen
-    rectangles.forEach(({ x, y, day }) => {
-        createDoorElement({ x, y, day, size: 7 }, divWidth, divHeight, false);
-    });
-
-    // --- HINZUGEFÜGT: Würfel erstellen ---
-    const { x, y, size, link } = diceData;
-
-    const dice = document.createElement('div');
-    dice.classList.add('dice-element'); // Für optionales CSS-Styling
-
-    // Größe und Position
-    const elementSize = (size / 100) * divWidth;
-    dice.style.width = `${elementSize}px`;
-    dice.style.height = `${elementSize}px`;
-    dice.style.left = `${(x / 100) * divWidth}px`;
-    dice.style.top = `${(y / 100) * divHeight}px`;
-
-    // Styling
-    dice.style.position = 'absolute'; // Wichtig für die Positionierung
-    dice.style.backgroundImage = `url("img/dice.png")`;
-    dice.style.backgroundSize = 'contain';
-    dice.style.backgroundRepeat = 'no-repeat';
-    dice.style.backgroundPosition = 'center';
-    dice.style.cursor = 'pointer'; // Zeigt, dass man klicken kann
-
-    // Klick-Event (öffnet Link in neuem Tab)
-    dice.addEventListener('click', () => {
-        window.open(link, '_blank');
-    });
-
-    responsiveDiv.appendChild(dice);
-    // --- ENDE HINZUGEFÜGTER CODE ---
+    createDoorElement(starData, true);
+    doors.forEach((door) => createDoorElement({ ...door, size: DOOR_SIZE }, false));
 }
 
 /**
- * Hilfsfunktion zum Erstellen eines einzelnen Türelements (Kreis oder Stern).
+ * Erstellt eine Tür (Kugel oder Stern).
  * @param {object} data - { x, y, day, size }
- * @param {number} divWidth - Aktuelle Breite des responsiveDiv
- * @param {number} divHeight - Aktuelle Höhe des responsiveDiv
  * @param {boolean} isStar - Ob es sich um den Stern handelt
  */
-function createDoorElement(data, divWidth, divHeight, isStar) {
-    const { x, y, day, size } = data;
+function createDoorElement(data, isStar) {
+    const { day } = data;
 
     const door = document.createElement('div');
     door.classList.add(isStar ? 'star' : 'circle');
+    placeElement(door, data);
 
-    // Größe und Position
-    const elementSize = (size / 100) * divWidth;
-    door.style.width = `${elementSize}px`;
-    door.style.height = `${elementSize}px`;
-    door.style.left = `${(x / 100) * divWidth}px`;
-    door.style.top = `${(y / 100) * divHeight}px`;
-
-    // Spezifische Styles
-    if (isStar) {
-        door.style.backgroundImage = `url("img/star.png")`;
-    } else {
-        door.style.backgroundColor = DOOR_COLORS[Math.floor(Math.random() * DOOR_COLORS.length)];
+    if (!isStar) {
+        door.style.setProperty('--ball-color', DOOR_COLORS[Math.floor(Math.random() * DOOR_COLORS.length)]);
+        const cap = document.createElement('span'); // goldene Kappe mit Öse
+        cap.classList.add('cap');
+        door.appendChild(cap);
     }
 
-    // Text (Tag)
     const dayText = document.createElement('span');
     dayText.textContent = day;
     dayText.classList.add('day-text');
     door.appendChild(dayText);
 
-    // Klick-Event
     door.addEventListener('click', () => {
-        if (monthNow === 12 && day <= dayNow) {
-            openImageModal(day);
+        if (!isDoorOpen(day)) {
+            wobble(door);
+            return;
         }
+        if (!bilder[day]) {
+            console.warn(`Kein Bild für Tag ${day} in der ZIP-Datei.`);
+            wobble(door);
+            return;
+        }
+        openImageModal(day);
     });
+    door.addEventListener('animationend', () => door.classList.remove('wobble'));
 
     responsiveDiv.appendChild(door);
+}
+
+/**
+ * Setzt Position und Breite in Prozent. Die Höhe ergibt sich per CSS (aspect-ratio).
+ */
+function placeElement(element, { x, y, size }) {
+    element.style.left = `${x}%`;
+    element.style.top = `${y}%`;
+    element.style.width = `${size}%`;
+}
+
+/**
+ * Lässt eine gesperrte Tür kurz wackeln.
+ */
+function wobble(element) {
+    element.classList.remove('wobble');
+    void element.offsetWidth; // startet die Animation neu, falls sie noch läuft
+    element.classList.add('wobble');
+}
+
+/**
+ * Prüft beim Klick (nicht beim Laden), ob die Tür schon offen ist. So geht
+ * die neue Tür auch auf, wenn die Seite über Nacht offen bleibt.
+ */
+function isDoorOpen(day) {
+    const today = getToday();
+    return today.month === 12 && day <= today.day;
+}
+
+function getToday() {
+    if (DEBUG_DAY) {
+        return { month: 12, day: DEBUG_DAY };
+    }
+    const now = new Date();
+    return { month: now.getMonth() + 1, day: now.getDate() }; // Monate sind 0-basiert
+}
+
+function readDebugDay() {
+    const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+    if (!isLocal) return null;
+    const day = parseInt(new URLSearchParams(location.search).get('tag'), 10);
+    if (!(day >= 1 && day <= 31)) return null;
+    console.warn(`DEBUG-MODUS: Datum ist auf den ${day}.12. gesetzt.`);
+    return day;
 }
 
 /**
@@ -188,22 +306,24 @@ function createDoorElement(data, divWidth, divHeight, isStar) {
  * @param {number} day - Der Tag, für den das Bild angezeigt wird.
  */
 function openImageModal(day) {
+    closeImageModal();
+
     const modal = document.createElement('div');
     modal.classList.add('image-modal');
 
     const img = document.createElement('img');
-    img.src = bilder[day - 1]; // Array ist 0-basiert
+    img.src = bilder[day];
     img.classList.add('modal-image');
     img.addEventListener('contextmenu', (event) => event.preventDefault());
 
     const closeButton = document.createElement('span');
     closeButton.textContent = '×';
     closeButton.classList.add('close-button');
-    closeButton.addEventListener('click', () => modal.remove());
+    closeButton.addEventListener('click', closeImageModal);
 
     modal.addEventListener('click', (event) => {
         if (event.target === modal) {
-            modal.remove();
+            closeImageModal();
         }
     });
 
@@ -212,64 +332,8 @@ function openImageModal(day) {
     clausContainer.appendChild(modal);
 }
 
-// --- ZIP- & Ladefunktionen ---
-
-/**
- * Versucht, die ZIP-Datei mit dem gespeicherten Passwort zu laden und zu entpacken.
- * @returns {boolean} - True bei Erfolg, false bei Misserfolg.
- */
-async function tryLoadImages() {
-    try {
-        const response = await fetch('img/images.zip');
-        if (!response.ok) return false;
-
-        const blob = await response.blob();
-        const password = localStorage.getItem('password');
-        if (!password) return false;
-
-        const reader = new zip.ZipReader(new zip.BlobReader(blob), { password });
-        const entries = await reader.getEntries();
-
-        if (entries.length === 0) {
-            await reader.close();
-            return false;
-        }
-
-        // Einträge nach der Zahl im Dateinamen sortieren
-        entries.sort(sortEntriesByNumber);
-
-        const images = [];
-        for (const entry of entries) {
-            if (!entry.directory && entry.filename.match(/\.(png|jpe?g|gif)$/i)) {
-                const imageBlob = await entry.getData(new zip.BlobWriter());
-                const imageUrl = URL.createObjectURL(imageBlob);
-                images.push(imageUrl);
-            }
-        }
-
-        bilder = images;
-        await reader.close();
-        return true;
-
-    } catch (error) {
-        console.error("Fehler beim Laden oder Entpacken der Bilder:", error);
-        return false;
-    }
-}
-
-/**
- * Hilfsfunktion zum Sortieren der ZIP-Einträge anhand der Zahl im Dateinamen.
- */
-function sortEntriesByNumber(a, b) {
-    const aNumberMatch = a.filename.match(/(\d+)/);
-    const bNumberMatch = b.filename.match(/(\d+)/);
-
-    if (aNumberMatch && bNumberMatch) {
-        const aNumber = parseInt(aNumberMatch[0]);
-        const bNumber = parseInt(bNumberMatch[0]);
-        return aNumber - bNumber;
-    }
-    return 0; // Fallback, falls keine Zahl gefunden wird
+function closeImageModal() {
+    document.querySelector('.image-modal')?.remove();
 }
 
 // --- Animation ---
