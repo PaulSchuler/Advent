@@ -2,7 +2,7 @@ import * as zip from './lib/zip.min.js';
 
 // --- Einstellungen ---
 const ZIP_URL = 'img/images.zip';
-const PASSWORD_PROMPT = 'Bitte gib Iva`s zweiten Namen ein:';
+const PASSWORD_PROMPT = 'Bitte gib Liv`s zweiten Namen ein:';
 const PASSWORD_STORAGE_KEY = 'advent-password';
 const LEGACY_PASSWORD_STORAGE_KEY = 'password'; // Schlüssel bis 2025, wird einmalig übernommen
 const MAX_PASSWORD_ATTEMPTS = 3;
@@ -203,6 +203,10 @@ function initApp() {
 
     document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') closeImageModal();
+        // Seite speichern (Strg+S) und drucken / als PDF sichern (Strg+P) sperren
+        if ((event.ctrlKey || event.metaKey) && ['s', 'p'].includes(event.key.toLowerCase())) {
+            event.preventDefault();
+        }
     });
     document.body.style.cursor = 'url("img/cursor.png"), auto';
 }
@@ -314,7 +318,15 @@ function openImageModal(day) {
     const img = document.createElement('img');
     img.src = bilder[day];
     img.classList.add('modal-image');
-    img.addEventListener('contextmenu', (event) => event.preventDefault());
+    img.draggable = false;
+
+    // Der Rahmen liegt als durchsichtige Fläche über dem Bild (styles.css). Rechtsklick,
+    // Langdruck und Ziehen treffen dadurch nie das Bild selbst.
+    const frame = document.createElement('div');
+    frame.classList.add('modal-frame');
+    frame.appendChild(img);
+    modal.addEventListener('contextmenu', (event) => event.preventDefault());
+    modal.addEventListener('dragstart', (event) => event.preventDefault());
 
     const closeButton = document.createElement('span');
     closeButton.textContent = '×';
@@ -327,7 +339,7 @@ function openImageModal(day) {
         }
     });
 
-    modal.appendChild(img);
+    modal.appendChild(frame);
     modal.appendChild(closeButton);
     clausContainer.appendChild(modal);
 }

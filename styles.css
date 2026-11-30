@@ -1,3 +1,9 @@
+html {
+    /* Wischen (z. B. durch den Schnee) löst kein "Zurück", kein Neuladen
+       und keinen Gummiband-Effekt aus. Wirkt nur auf html, nicht auf body. */
+    overscroll-behavior: none;
+}
+
 body {
     margin: 0;
     display: flex;
@@ -7,7 +13,6 @@ body {
     height: 100dvh; /* Handy: nur der sichtbare Bereich, ohne Adressleiste */
     background-color: #672222;
     overflow: hidden; /* Verhindert Scrollbalken */
-    overscroll-behavior: none; /* Handy: kein Gummiband-Effekt beim Wischen */
     touch-action: manipulation; /* Handy: kein Doppeltipp-Zoom beim schnellen Antippen */
     -webkit-tap-highlight-color: transparent; /* Handy: kein grauer Kasten beim Antippen */
 }
@@ -162,9 +167,22 @@ body {
 
 }
 
+.modal-frame {
+    position: relative;
+}
+
+/* Durchsichtige Fläche über dem Bild: Speichern per Rechtsklick oder Langdruck trifft nur sie */
+.modal-frame::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+}
+
 .modal-image {
-    max-width: 90%;
-    max-height: 90%;
+    display: block;
+    max-width: 90vw;
+    max-height: 90vh; /* Fallback für ältere Browser */
+    max-height: 90dvh;
     border: 2px solid white;
     border-radius: 10px;
     /* Speichern erschweren: kein Langdruck-Menü (iOS), kein Ziehen auf den Desktop (PC) */
@@ -254,4 +272,11 @@ body {
 .wobble {
     transform-origin: 50% -40%; /* Drehpunkt über der Kugel */
     animation: swing 0.6s ease-in-out;
+}
+
+/* Drucken und "Als PDF speichern" ergeben eine leere Seite */
+@media print {
+    body {
+        display: none;
+    }
 }
