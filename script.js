@@ -7,6 +7,10 @@ const PASSWORD_STORAGE_KEY = 'advent-password';
 const LEGACY_PASSWORD_STORAGE_KEY = 'password'; // Schlüssel bis 2025, wird einmalig übernommen
 const MAX_PASSWORD_ATTEMPTS = 3;
 const FLYING_ANIMATION_INTERVAL = 15000; // 15 Sekunden
+const FLIGHT_DURATION = 30000; // normaler Flug über den Bildschirm
+const ROCKET_DURATION = 3600; // Raketenflug über den ganzen Bildschirm, kürzere Reststrecke geht schneller
+const ROCKET_SNOW_PER_SECOND = 90; // Schnee aus der Rakete
+const ROCKET_SNOW_GAP = 10; // dazu eine Flocke je so viele px Flugstrecke, damit die Spur nicht abreißt
 const DOOR_COLORS = ["#2f6fd6", "#f2b52e", "#cdd6e0", "#d8342c"]; // Blau, Gold, Silber, Rot
 const DOOR_SIZE = 7; // Kugelgröße in % der Kalenderbreite
 const IMAGE_FILE_PATTERN = /\.(png|jpe?g|gif|webp)$/i;
@@ -41,6 +45,9 @@ const loadingImage = document.querySelector('.loading-image');
 const flyingObject = document.getElementById('flying-object');
 
 // --- Start ---
+startFlight();
+flyingObject.addEventListener('click', igniteRocket);
+
 // Der Download startet sofort, also schon während die Passwortabfrage offen ist.
 const zipDownload = downloadZip();
 zipDownload.catch(() => {}); // Fehler wird in unlockCalendar() behandelt
@@ -351,7 +358,85 @@ function closeImageModal() {
 // --- Animation ---
 
 /**
- * Startet die Intervall-Animation für das fliegende Objekt.
+ * Lässt den Weihnachtsmann einmal über den Bildschirm fliegen, zufällig von links oder
+ * von rechts. Danach startet der nächste Flug.
+ */
+function startFlight() {
+    const fromRight = Math.random() < 0.5;
+    flyingObject.classList.remove('rocket');
+    flyingObject.classList.toggle('from-right', fromRight);
+    fly([
+        { transform: fromRight ? 'translateX(calc(100vw + 400px))' : 'translateX(-500px)' },
+        flightEnd(),
+    ], FLIGHT_DURATION);
+}
+
+/** Endpunkt des Flugs, je nach Richtung links oder rechts außerhalb des Bildschirms */
+function flightEnd() {
+    const fromRight = flyingObject.classList.contains('from-right');
+    return { transform: fromRight ? 'translateX(calc(-10vw - 100px))' : 'translateX(110vw)' };
+}
+
+function fly(keyframes, duration) {
+    const flight = flyingObject.animate(keyframes, { duration, fill: 'forwards' });
+    flight.onfinish = startFlight;
+}
+
+/**
+ * Zündet beim Antippen den Raketenantrieb: kurz ausholen, dann mit Flamme und Schneespur
+ * in Flugrichtung davon.
+ */
+function igniteRocket() {
+    if (flyingObject.classList.contains('rocket')) return;
+    const fromRight = flyingObject.classList.contains('from-right');
+    const x = new DOMMatrix(getComputedStyle(flyingObject).transform).m41;
+    const remaining = fromRight ? x + 100 : window.innerWidth - x;
+    const share = Math.min(1, Math.max(0, remaining / window.innerWidth));
+
+    flyingObject.classList.add('rocket');
+    flyingObject.getAnimations().forEach((animation) => {
+        if (!(animation instanceof CSSTransition)) animation.cancel(); // die Flughöhe (top) läuft weiter
+    });
+    fly([
+        { transform: `translateX(${x}px)`, easing: 'ease-out' },
+        { transform: `translateX(${x + (fromRight ? 14 : -14)}px)`, offset: 0.18, easing: 'cubic-bezier(0.45, 0, 0.9, 0.75)' },
+        flightEnd(),
+    ], ROCKET_DURATION * (0.4 + 0.6 * share));
+    blowSnowTrail();
+}
+
+/** Bläst hinten aus der Rakete Schnee, solange sie fliegt. Er fällt zu Boden und bleibt liegen. */
+function blowSnowTrail() {
+    const flame = flyingObject.querySelector('.flame');
+    const fromRight = flyingObject.classList.contains('from-right');
+    const backwards = fromRight ? 1 : -1;
+    let last = null;
+    let amount = 0;
+    const step = (now) => {
+        if (!flyingObject.classList.contains('rocket')) return;
+        const box = flame.getBoundingClientRect();
+        const x = fromRight ? box.right : box.left;
+        const y = box.top + box.height * 0.65; // Ende der Flamme, der Schlitten steht schräg
+        if (last) {
+            amount += (now - last.now) / 1000 * ROCKET_SNOW_PER_SECOND + Math.abs(x - last.x) / ROCKET_SNOW_GAP;
+            for (amount = Math.min(amount, 40); amount >= 1; amount--) {
+                const t = Math.random();
+                window.blowSnow?.(
+                    last.x + (x - last.x) * t,
+                    last.y + (y - last.y) * t,
+                    backwards * (0.5 + Math.random() * 2.5),
+                    (Math.random() - 0.5) * 2.5,
+                );
+            }
+        }
+        last = { x, y, now };
+        requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+}
+
+/**
+ * Startet die Intervall-Animation für die Flughöhe des Weihnachtsmanns.
  */
 function initAnimation() {
     setInterval(updateFlyingObjectPosition, FLYING_ANIMATION_INTERVAL);

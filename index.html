@@ -11,7 +11,24 @@
 </head>
 <body>
 <div class="claus-container" id="claus-container">
-    <img src="img/santaclaus.webp" alt="" class="flying" id="flying-object">
+    <div class="flying" id="flying-object">
+        <div class="sleigh">
+            <img src="img/santaclaus.webp" alt="" draggable="false">
+            <!-- Raketenantrieb, erscheint beim Antippen -->
+            <svg class="rocket-engine" viewBox="0 0 120 40" aria-hidden="true">
+                <g class="flame">
+                    <path d="M52 6 Q22 4 2 20 Q22 36 52 34 Z" fill="#f2762e"/>
+                    <path d="M52 12 Q32 11 20 20 Q32 29 52 28 Z" fill="#ffe27a"/>
+                </g>
+                <g stroke="#1a0d0d" stroke-width="3" stroke-linejoin="round">
+                    <path d="M48 8 L62 13 V27 L48 32 Z" fill="#6b7280"/>
+                    <path d="M98 9 Q118 13 118 20 Q118 27 98 31 Z" fill="#f2b52e"/>
+                    <rect x="60" y="8" width="40" height="24" rx="4" fill="#cdd6e0"/>
+                    <path d="M74 8 V32 M86 8 V32" fill="none"/>
+                </g>
+            </svg>
+        </div>
+    </div>
     <div id="responsiveDiv">
         <img src="img/zuckerstange.webp" alt="Lädt …" class="loading-image">
     </div>

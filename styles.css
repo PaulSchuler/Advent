@@ -23,6 +23,7 @@ body {
        (Auflösung des Baumbilds). */
     --tree-width: min(90vw, 640px, calc(88vh / 1.3));
     position: relative;
+    pointer-events: none; /* Antippen geht durch, sonst verdeckt das Rechteck den Weihnachtsmann */
     background-color: rgba(182, 111, 17, 0); /* Farbe des Divs */
     aspect-ratio: 1 / 1.3; /* Verhältnis von Breite zu Höhe */
     width: var(--tree-width);
@@ -51,6 +52,7 @@ body {
 .star {
     position: absolute;
     aspect-ratio: 1 / 1;
+    pointer-events: auto;
 }
 
 /* --- Weihnachtskugeln (Tag 1-23) im Comic-Stil des Baums ---
@@ -220,18 +222,76 @@ body {
     top: 50%; /* Höhe über dem Hintergrundbild */
     left: 0;
     width: 100px; /* Größe des fliegenden Objekts */
-    animation: fly 30s linear infinite; /* Animation mit Endloswiederholung */
+    transform: translateX(-500px); /* außerhalb des Bildschirms, den Flug steuert script.js */
     transition: top 25s ease; /* Sanfter Übergang der Flughöhe */
     will-change: transform;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
 }
 
-/* transform statt left: läuft auf der Grafikkarte und ruckelt auf dem Handy nicht */
-@keyframes fly {
-    0% {
-        transform: translateX(-500px); /* Startpunkt links außerhalb des Bildschirms */
+.flying::before {
+    content: '';
+    position: absolute;
+    inset: -12px; /* größere Fläche zum Antippen */
+}
+
+.sleigh {
+    position: relative;
+}
+
+.sleigh img {
+    display: block;
+    width: 100%;
+}
+
+.from-right .sleigh {
+    scale: -1 1; /* Bild zeigt nach rechts, für Flüge von rechts spiegeln */
+}
+
+/* --- Raketenantrieb --- */
+.rocket-engine {
+    position: absolute;
+    left: -24%;
+    top: 46%;
+    width: 60%;
+    overflow: visible;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.rocket .rocket-engine {
+    opacity: 1;
+}
+
+.flame {
+    transform-origin: 52px 20px; /* Düse */
+}
+
+.rocket .flame {
+    animation: flame-flicker 0.12s linear infinite alternate;
+}
+
+.rocket .sleigh {
+    transform-origin: 30% 80%;
+    animation: rocket-shake 0.14s linear infinite alternate;
+}
+
+@keyframes flame-flicker {
+    from {
+        transform: scale(0.8, 0.9);
     }
-    100% {
-        transform: translateX(110vw); /* Endpunkt rechts außerhalb des Bildschirms */
+    to {
+        transform: scale(1.35, 1.1);
+    }
+}
+
+@keyframes rocket-shake {
+    from {
+        transform: rotate(-9deg) translateY(-1px);
+    }
+    to {
+        transform: rotate(-6deg) translateY(1px);
     }
 }
 

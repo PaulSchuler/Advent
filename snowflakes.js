@@ -357,6 +357,17 @@ function stirGround(x0, y0, dx, dy, distance) {
     }
 }
 
+/** Schnee aus der Rakete des Weihnachtsmanns, wird von script.js aufgerufen */
+window.blowSnow = (x, y, vx, vy) => {
+    if (kicked.length >= MAX_KICKED || x < -20 || x > width + 20) return;
+    kicked.push({
+        x, y, vx, vy,
+        fall: 0.7 + Math.random() * 0.8,
+        radius: 1 + Math.random() * 1.8,
+        volume: kickedVolume * 0.4,
+    });
+};
+
 // --- Zeichnen ---
 
 function drawGround() {
